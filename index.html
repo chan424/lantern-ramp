@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lantern Ramp — Inclined Plane Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Lantern Ramp</h1>
+  <p>Inclined plane laboratory · local only</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Controls</h2>
+
+    <div class="control">
+      <label>Angle <span id="angle-val">20°</span></label>
+      <input type="range" id="angle" min="0" max="60" value="20" step="0.5">
+    </div>
+
+    <div class="control">
+      <label>Friction μ <span id="mu-val">0.30</span></label>
+      <input type="range" id="mu" min="0" max="1" value="0.3" step="0.01">
+    </div>
+
+    <div class="control">
+      <label>Mass <span id="mass-val">2.0 kg</span></label>
+      <input type="range" id="mass" min="0.5" max="10" value="2" step="0.1">
+    </div>
+
+    <div class="buttons">
+      <button id="start" class="primary">Start</button>
+      <button id="reset">Reset</button>
+    </div>
+
+    <div id="status">
+      <div class="row"><span class="label">Theoretical a</span><span id="a-theo">—</span></div>
+      <div class="row"><span class="label">Measured a</span><span id="a-meas">—</span></div>
+      <div class="row"><span class="label">Time for 1 m</span><span id="time-1m">—</span></div>
+      <div class="row"><span class="label">State</span><span id="state">Ready</span></div>
+    </div>
+
+    <p class="theory">
+      \( a = g(\sin\theta - \mu\cos\theta) \) when positive.<br>
+      Acceleration is independent of mass. Gravity = 9.8 m/s².
+    </p>
+  </section>
+
+  <section>
+    <canvas id="canvas" width="900" height="480"></canvas>
+    <p class="note">The orange marker is 1.0 m along the ramp. Release the block and watch the clock.</p>
+  </section>
+</main>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const angleEl = document.getElementById('angle');
+const muEl = document.getElementById('mu');
+const massEl = document.getElementById('mass');
+const startBtn = document.getElementById('start');
+const resetBtn = document.getElementById('reset');
+
+const G = 9.8;
+const RAMP_LENGTH_M = 1.6;
+const SCALE = 280; // pixels per meter
+
+let angle = 20;
+let mu = 0.3;
+let mass = 2;
+let running = false;
+let t = 0;
+let s = 0; // distance along ramp in meters
+let measuredTime = null;
+let lastTime = 0;
+let animId = null;
+
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('lantern-ramp') || '{}');
+    if (saved.angle != null) angle = saved.angle;
+    if (saved.mu != null) mu = saved.mu;
+    if (saved.mass != null) mass = saved.mass;
+  } catch (e) {}
+  angleEl.value = angle;
+  muEl.value = mu;
+  massEl.value = mass;
+  updateLabels();
+}
+
+function save() {
+  localStorage.setItem('lantern-ramp', JSON.stringify({ angle, mu, mass }));
+}
+
+function updateLabels() {
+  document.getElementById('angle-val').textContent = angle.toFixed(1) + '°';
+  document.getElementById('mu-val').textContent = mu.toFixed(2);
+  document.getElementById('mass-val').textContent = mass.toFixed(1) + ' kg';
+  updateTheory();
+}
+
+function updateTheory() {
+  const th = angle * Math.PI / 180;
+  const a = G * (Math.sin(th) - mu * Math.cos(th));
+  const aDisp = a > 0.01 ? a.toFixed(2) + ' m/s²' : '0 (at rest)';
+  document.getElementById('a-theo').textContent = aDisp;
+}
+
+function theoreticalA() {
+  const th = angle * Math.PI / 180;
+  const a = G * (Math.sin(th) - mu * Math.cos(th));
+  return Math.max(0, a);
+}
+
+function resetSim() {
+  running = false;
+  t = 0;
+  s = 0;
+  measuredTime = null;
+  startBtn.textContent = 'Start';
+  document.getElementById('a-meas').textContent = '—';
+  document.getElementById('time-1m').textContent = '—';
+  document.getElementById('state').textContent = 'Ready';
+  if (animId) cancelAnimationFrame(animId);
+  draw();
+}
+
+function toggle() {
+  if (running) {
+    running = false;
+    startBtn.textContent = 'Resume';
+    document.getElementById('state').textContent = 'Paused';
+    if (animId) cancelAnimationFrame(animId);
+  } else {
+    if (theoreticalA() < 0.01 && s < 0.01) {
+      document.getElementById('state').textContent = 'At rest (friction holds)';
+      return;
+    }
+    running = true;
+    startBtn.textContent = 'Pause';
+    document.getElementById('state').textContent = 'Sliding';
+    lastTime = performance.now();
+    loop();
+  }
+}
+
+function loop() {
+  if (!running) return;
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  const a = theoreticalA();
+  if (a > 0.01) {
+    t += dt;
+    s = 0.5 * a * t * t;
+  }
+
+  if (s >= 1.0 && measuredTime == null) {
+    measuredTime = t;
+    const aMeas = 2 * 1.0 / (t * t);
+    document.getElementById('a-meas').textContent = aMeas.toFixed(2) + ' m/s²';
+    document.getElementById('time-1m').textContent = t.toFixed(2) + ' s';
+  }
+
+  if (s > RAMP_LENGTH_M) {
+    s = RAMP_LENGTH_M;
+    running = false;
+    startBtn.textContent = 'Start';
+    document.getElementById('state').textContent = 'Reached end';
+  }
+
+  draw();
+  animId = requestAnimationFrame(loop);
+}
+
+function draw() {
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // ground
+  ctx.fillStyle = '#e8ecef';
+  ctx.fillRect(0, h - 40, w, 40);
+
+  const originX = 80;
+  const originY = h - 60;
+  const th = angle * Math.PI / 180;
+  const rampPx = RAMP_LENGTH_M * SCALE;
+
+  // ramp surface
+  ctx.strokeStyle = '#8b7355';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(originX, originY);
+  ctx.lineTo(originX + rampPx * Math.cos(th), originY - rampPx * Math.sin(th));
+  ctx.stroke();
+
+  // base of triangle (optional fill)
+  ctx.fillStyle = 'rgba(139,115,85,0.15)';
+  ctx.beginPath();
+  ctx.moveTo(originX, originY);
+  ctx.lineTo(originX + rampPx * Math.cos(th), originY - rampPx * Math.sin(th));
+  ctx.lineTo(originX + rampPx * Math.cos(th), originY);
+  ctx.closePath();
+  ctx.fill();
+
+  // 1 m marker
+  const mark = 1.0 * SCALE;
+  const mx = originX + mark * Math.cos(th);
+  const my = originY - mark * Math.sin(th);
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.arc(mx, my, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1c2331';
+  ctx.font = '12px system-ui';
+  ctx.fillText('1 m', mx + 10, my - 6);
+
+  // block
+  const blockW = 36;
+  const blockH = 28;
+  const bx = originX + s * SCALE * Math.cos(th);
+  const by = originY - s * SCALE * Math.sin(th);
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.rotate(-th);
+  ctx.fillStyle = '#2c3e50';
+  ctx.fillRect(-blockW / 2, -blockH, blockW, blockH);
+  ctx.strokeStyle = '#1a252f';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-blockW / 2, -blockH, blockW, blockH);
+  // simple mass label
+  ctx.fillStyle = '#fff';
+  ctx.font = '11px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText(mass.toFixed(1) + 'kg', 0, -blockH / 2 + 4);
+  ctx.restore();
+
+  // angle arc
+  ctx.strokeStyle = '#0d6e6e';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(originX, originY, 50, -th, 0);
+  ctx.stroke();
+  ctx.fillStyle = '#0d6e6e';
+  ctx.font = '13px system-ui';
+  ctx.fillText(angle.toFixed(0) + '°', originX + 58, originY - 8);
+
+  // force hints when sliding
+  if (running && theoreticalA() > 0) {
+    ctx.fillStyle = '#067647';
+    ctx.font = '12px system-ui';
+    ctx.fillText('a = ' + theoreticalA().toFixed(2) + ' m/s²', 20, 30);
+  }
+}
+
+angleEl.addEventListener('input', () => {
+  angle = parseFloat(angleEl.value);
+  updateLabels();
+  save();
+  if (!running) draw();
+});
+muEl.addEventListener('input', () => {
+  mu = parseFloat(muEl.value);
+  updateLabels();
+  save();
+  if (!running) draw();
+});
+massEl.addEventListener('input', () => {
+  mass = parseFloat(massEl.value);
+  updateLabels();
+  save();
+  if (!running) draw();
+});
+startBtn.addEventListener('click', toggle);
+resetBtn.addEventListener('click', resetSim);
+
+load();
+draw();
+updateTheory();
+</script>
+</body>
+</html>
